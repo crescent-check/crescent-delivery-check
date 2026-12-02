@@ -58,7 +58,7 @@ input[type=text],textarea{font:inherit;width:100%;border:1px solid var(--line);b
 </style>
 </head>
 <body>
-<header><h1>Crescent Load &amp; Delivery Check</h1><div class="sub" id="hsub">v0.3 test · no job loaded</div></header>
+<header><h1>Crescent Load &amp; Delivery Check</h1><div class="sub" id="hsub">v0.4 · no file loaded</div></header>
 <main id="app"></main>
 
 <div id="scan">
@@ -71,230 +71,189 @@ input[type=text],textarea{font:inherit;width:100%;border:1px solid var(--line);b
 <input type="file" id="jobFile" accept=".txt,.json,text/plain,application/json" hidden>
 <input type="file" id="shot" accept="image/*" capture="environment" hidden>
 
-<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js" onerror="window.__noJsQR=true"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js" onerror="window.__noJsQR=true"></script>
 <script>
 "use strict";
-var offlineReady=false;
-var KEY='crescent-check-v1', S=null, filt='all', openId=null, shotFor=null, lastScan={code:'',t:0}, stream=null, scanning=false;
+/* Crescent Load & Delivery Check v0.4 (02/12/2026): the phone ONLY scans. The Project Manager makes the file (Delivery tab › Check file),
+   the phone scans the loading or the arrival and sends ONE file back; the PM imports it and shows the lists, the report and the snags. */
+var VER='v0.4', offlineReady=false;
+var KEY='crescent-check-v2', S=null, openK=null, shotFor=null, lastScan={code:'',t:0}, stream=null, scanning=false, flashMsg=null;
 var $=function(q){return document.querySelector(q);};
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});};
 var nowISO=function(){return new Date().toISOString();};
 var fmt=function(iso){ if(!iso) return ''; var d=new Date(iso); return d.toLocaleDateString('en-GB')+' '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}); };
 
 /* ---------- state ---------- */
-function save(){ try{ localStorage.setItem(KEY,JSON.stringify(S)); }catch(e){ try{ var c=JSON.parse(JSON.stringify(S)); stripPhotos(c); c.photosDropped=true; localStorage.setItem(KEY,JSON.stringify(c)); }catch(e2){} } }
-function stripPhotos(o){ if(o.vanPhoto) o.vanPhoto=''; for(var k in o.arr){ if(o.arr[k].photo) o.arr[k].photo=''; } }
+function save(){ try{ localStorage.setItem(KEY,JSON.stringify(S)); return true; }catch(e){ return false; } }
 function restore(){ try{ var t=localStorage.getItem(KEY); return t?JSON.parse(t):null; }catch(e){ return null; } }
 function forget(){ try{ localStorage.removeItem(KEY); }catch(e){} }
+function validJob(j){ return j&&j.format==='crescent-check-job'&&j.v===2&&Array.isArray(j.lines)&&j.job&&j.stage; }
+function newSession(j){ return {job:j, mode:(j.loading&&j.loading.end)?'arr':'load', who:'', scans:{}, arr:{}, hand:{}, t0:'', done:null}; }
+var isLoad=function(){ return S.mode==='load'; };
+var lineOf=function(code){ return S.job.lines.find(function(l){ return l.codes.indexOf(code)>=0; }); };
+var loadedCodes=function(l){ var L=S.job.loading; return L?l.codes.filter(function(c){ return L.codes&&L.codes[c]; }):[]; };
+var handLoaded=function(l){ var L=S.job.loading; return L?(+((L.hand||{})[l.k]||0)):l.need; };
 
-function newSession(job){
-  var hasLoad=!!(job.loading&&job.loading.end);
-  return {job:job, mode:hasLoad?'arr':'load', who:'', load:(job.loading&&job.loading.items)?job.loading.items:{}, arr:{}, t0:{load:(job.loading&&job.loading.start)||'', arr:''}, vanPhoto:'', done:null};
-}
-function validJob(j){ return j&&j.format==='crescent-check-job'&&Array.isArray(j.items)&&j.job; }
+/* expected / done per line */
+function lineState(l){
+  if(isLoad()){ var n=l.codes.length?l.codes.filter(function(c){ return S.scans[c]; }).length:(+S.hand[l.k]||0); return {exp:l.need,done:n,bad:0}; }
+  if(l.codes.length){ var exp=loadedCodes(l), ok=0, bad=0; l.codes.forEach(function(c){ var a=S.arr[c]; if(!a) return; if(a.st==='ok') ok++; else bad++; }); return {exp:exp.length,done:ok+bad,ok:ok,bad:bad}; }
+  var h=S.hand[l.k]||{}, d=(+h.ok||0)+(+h.missing||0)+(+h.damaged||0); return {exp:handLoaded(l),done:d,ok:+h.ok||0,bad:(+h.missing||0)+(+h.damaged||0)}; }
+function totals(){ var t={exp:0,done:0,bad:0}; S.job.lines.forEach(function(l){ var s=lineState(l); t.exp+=s.exp; t.done+=Math.min(s.done,s.exp); t.bad+=s.bad||0; }); return t; }
 
-/* ---------- item status ---------- */
-function loadedOf(id){ return S.load[id]||null; }
-function statusOf(it){
-  if(S.mode==='load'){ if(it.origin==='direct') return {k:'na',t:'Direct to site'}; return loadedOf(it.id)?{k:'ok',t:'Loaded'}:{k:'todo',t:'Not loaded'}; }
-  var a=S.arr[it.id];
-  if(a&&a.st==='ok') return {k:'ok',t:'Received'};
-  if(a&&a.st==='damaged') return {k:'bad',t:'Damaged'};
-  if(a&&a.st==='missing') return {k:'bad',t:'Missing'};
-  if(it.origin!=='direct'&&S.job.loading&&S.job.loading.end&&!loadedOf(it.id)) return {k:'warn',t:'Not loaded'};
-  return {k:'todo',t:'To check'};
-}
-function inScope(it){ return !(S.mode==='load'&&it.origin==='direct'); }
-function counts(){ var c={tot:0,ok:0,bad:0,warn:0,todo:0}; S.job.items.forEach(function(it){ if(!inScope(it)) return; c.tot++; var s=statusOf(it).k; if(c[s]!==undefined) c[s]++; }); return c; }
-
-/* ---------- marking ---------- */
-function mark(id,how){
-  var it=S.job.items.find(function(x){return x.id===id;}); if(!it) return 'unknown';
-  if(S.mode==='load'){ if(it.origin==='direct') return 'direct'; if(S.load[id]) return 'dup'; S.load[id]={at:nowISO(),how:how}; if(!S.t0.load) S.t0.load=nowISO(); }
-  else { var a=S.arr[id]; if(a&&a.st==='ok') return 'dup'; S.arr[id]={st:'ok',at:nowISO(),how:how,note:(a&&a.note)||'',photo:(a&&a.photo)||''}; if(!S.t0.arr) S.t0.arr=nowISO(); }
-  save(); return 'ok';
-}
+/* ---------- scanning ---------- */
 function onCode(text,how){
-  text=String(text||'').trim();
-  var t=Date.now(); if(text===lastScan.code&&t-lastScan.t<2500) return null; lastScan={code:text,t:t};
-  var it=S.job.items.find(function(x){return x.id===text;});
-  if(!it){ var p=text.split('/'); var other=p.length>=3&&p[0]==='CR1'&&p[1]!==String(S.job.job);
-    return {k:'bad',t:other?('This label is from job '+p[1]+', not '+S.job.job+'. Nothing marked.'):('Label not in this job: '+text)}; }
-  var r=mark(text,how);
-  if(r==='dup') return {k:'warn',t:'Already scanned: '+it.name+' ('+it.el+')'};
-  if(r==='direct') return {k:'warn',t:it.name+' goes direct to site. Not part of the loading.'};
-  return {k:'ok',t:(S.mode==='load'?'Loaded: ':'Received: ')+it.name+' · Elevation '+it.el};
-}
+  text=String(text||'').trim(); var t=Date.now(); if(text===lastScan.code&&t-lastScan.t<2500) return null; lastScan={code:text,t:t};
+  var l=lineOf(text);
+  if(!l){ var p=text.split('/'); if(p.length>=4&&p[0]==='CR1'&&p[1]!==String(S.job.job)) return {k:'bad',t:'This label is from job '+p[1]+', not '+S.job.job+'. Nothing marked.'};
+    return {k:'bad',t:'Label '+text+' is not in '+S.job.stage.name+' of job '+S.job.job+'. Nothing marked.'}; }
+  if(!S.t0) S.t0=nowISO();
+  if(isLoad()){ if(S.scans[text]) return {k:'warn',t:'Already scanned: '+l.name};
+    var st=lineState(l); if(st.done>=l.need) return {k:'warn',t:'Already '+l.need+' of '+l.need+' '+l.name+' in this stage. This one stays at the workshop.'};
+    S.scans[text]={at:nowISO(),how:how}; save(); return {k:'ok',t:'Loaded '+(st.done+1)+'/'+l.need+': '+l.name+' · '+l.el}; }
+  var a=S.arr[text]; if(a&&a.st==='ok') return {k:'warn',t:'Already scanned: '+l.name};
+  var notL=!!(S.job.loading&&!(S.job.loading.codes||{})[text]);
+  S.arr[text]={st:'ok',at:nowISO(),how:how,note:(a&&a.note)||'',photo:(a&&a.photo)||'',notLoaded:notL}; save();
+  return notL?{k:'warn',t:'Received '+l.name+' – but it was NOT scanned at the loading.'}:{k:'ok',t:'Received: '+l.name+' · '+l.el}; }
 function beep(ok){ try{ var C=window.AudioContext||window.webkitAudioContext; var a=beep.c||(beep.c=new C()); var o=a.createOscillator(), g=a.createGain(); o.frequency.value=ok?880:220; g.gain.value=.15; o.connect(g); g.connect(a.destination); o.start(); o.stop(a.currentTime+(ok?.12:.35)); }catch(e){} try{ if(navigator.vibrate) navigator.vibrate(ok?60:[80,60,80]); }catch(e){} }
-
-/* ---------- QR decoding ---------- */
 var detector=null; try{ if('BarcodeDetector' in window) detector=new BarcodeDetector({formats:['qr_code']}); }catch(e){ detector=null; }
 function canDecode(){ return !!detector||typeof window.jsQR==='function'; }
 function camProblem(){
-  if(window.isSecureContext===false||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) return 'The live camera only works when this page is opened from its https web address. Here it was opened as a file or inside another app.';
-  if(!canDecode()) return 'The QR reader did not load (it needs internet when the page opens). Reload the page with signal.';
-  return ''; }
-function diagLine(){ var cam=(window.isSecureContext===false||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)?'not available (page not opened from https)':'available';
-  return 'Live camera: '+cam+' · QR reader: '+(canDecode()?'loaded':'NOT loaded')+' · Share: '+(navigator.share?'available':'not available')+' · Works with no signal: '+(offlineReady?'ready':'not yet (open it once from its web address with signal)'); }
-function decodeFrom(src,w,h){
-  if(detector) return detector.detect(src).then(function(r){ return r&&r.length?r[0].rawValue:null; }).catch(function(){ return decodeCanvas(src,w,h); });
-  return Promise.resolve(decodeCanvas(src,w,h));
-}
+  if(window.isSecureContext===false||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) return 'The live camera only works when this page is opened from its https web address.';
+  if(!canDecode()) return 'The QR reader did not load (it needs internet the first time). Reload the page with signal.'; return ''; }
+function diagLine(){ return 'Live camera: '+(camProblem()?'not available':'available')+' · QR reader: '+(canDecode()?'loaded':'NOT loaded')+' · Share: '+(navigator.share?'available':'not available')+' · Works with no signal: '+(offlineReady?'ready':'not yet (open it once with signal)'); }
+function decodeFrom(src,w,h){ if(detector) return detector.detect(src).then(function(r){ return r&&r.length?r[0].rawValue:null; }).catch(function(){ return decodeCanvas(src,w,h); }); return Promise.resolve(decodeCanvas(src,w,h)); }
 function decodeCanvas(src,w,h){ if(typeof window.jsQR!=='function') return null; var cv=$('#cv'); var sc=Math.min(1,1280/Math.max(w,h)); cv.width=Math.round(w*sc); cv.height=Math.round(h*sc);
   var cx=cv.getContext('2d',{willReadFrequently:true}); cx.drawImage(src,0,0,cv.width,cv.height); var d=cx.getImageData(0,0,cv.width,cv.height); var r=window.jsQR(d.data,d.width,d.height); return r?r.data:null; }
-
-function openScanner(){
-  var why=camProblem(); if(why){ flash({k:'warn',t:why+' For now use "Scan from photo", type the code, or tick by hand.'}); return; }
+function openScanner(){ var why=camProblem(); if(why){ flash({k:'warn',t:why+' Use "Scan from photo" or type the code.'}); return; }
   navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false}).then(function(st){
-    stream=st; var v=$('#vid'); v.srcObject=st; $('#scan').style.display='flex'; scanning=true; $('#scanMsg').hidden=true; updScanTop(); v.play().then(loop,loop);
-  }).catch(function(){ flash({k:'warn',t:'Camera not allowed. Allow the camera for this page, or use "Scan from photo".'}); });
-}
-function updScanTop(){ var c=counts(); $('#scanTop').textContent=(S.mode==='load'?'LOADING':'ARRIVAL')+' · '+c.ok+' of '+c.tot+' · point at a label QR'; }
-function loop(){ if(!scanning) return; var v=$('#vid');
-  if(v.readyState<2||!v.videoWidth){ setTimeout(loop,150); return; }
-  decodeFrom(v,v.videoWidth,v.videoHeight).then(function(txt){ if(txt){ var r=onCode(txt,'scan'); if(r){ var m=$('#scanMsg'); m.hidden=false; m.className='msg '+r.k; m.textContent=r.t; beep(r.k==='ok'); updScanTop(); } } setTimeout(loop,180); });
-}
+    stream=st; var v=$('#vid'); v.srcObject=st; $('#scan').style.display='flex'; scanning=true; $('#scanMsg').hidden=true; updTop(); v.play().then(loop,loop);
+  }).catch(function(){ flash({k:'warn',t:'Camera not allowed. Allow the camera for this page, or use "Scan from photo".'}); }); }
+function updTop(){ var t=totals(); $('#scanTop').textContent=(isLoad()?'LOADING':'ARRIVAL')+' · '+t.done+' of '+t.exp+' · point at a label QR'; }
+function loop(){ if(!scanning) return; var v=$('#vid'); if(v.readyState<2||!v.videoWidth){ setTimeout(loop,150); return; }
+  decodeFrom(v,v.videoWidth,v.videoHeight).then(function(txt){ if(txt){ var r=onCode(txt,'scan'); if(r){ var m=$('#scanMsg'); m.hidden=false; m.className='msg '+r.k; m.textContent=r.t; beep(r.k==='ok'); updTop(); } } setTimeout(loop,180); }); }
 function closeScanner(){ scanning=false; if(stream){ stream.getTracks().forEach(function(t){t.stop();}); stream=null; } $('#scan').style.display='none'; render(); }
 
-/* ---------- photos ---------- */
-function readImage(file,max,q){ return new Promise(function(res,rej){ var img=new Image(); var url=URL.createObjectURL(file);
-  img.onload=function(){ var sc=Math.min(1,max/Math.max(img.width,img.height)); var c=document.createElement('canvas'); c.width=Math.round(img.width*sc); c.height=Math.round(img.height*sc); c.getContext('2d').drawImage(img,0,0,c.width,c.height); URL.revokeObjectURL(url); res({data:c.toDataURL('image/jpeg',q),img:img,w:img.width,h:img.height}); };
-  img.onerror=function(){ URL.revokeObjectURL(url); rej(); }; img.src=url; }); }
+/* ---------- photos: reduced to about 200 KB (Wanderley 02/12/2026) ---------- */
+function loadImg(file){ return new Promise(function(res,rej){ var img=new Image(), url=URL.createObjectURL(file); img.onload=function(){ URL.revokeObjectURL(url); res(img); }; img.onerror=function(){ URL.revokeObjectURL(url); rej(); }; img.src=url; }); }
+function smallPhoto(img){ var max=1280, q=.7, out='';
+  for(var i=0;i<8;i++){ var sc=Math.min(1,max/Math.max(img.width,img.height)), c=document.createElement('canvas'); c.width=Math.round(img.width*sc); c.height=Math.round(img.height*sc);
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height); out=c.toDataURL('image/jpeg',q); if(out.length*0.75<=205000) break; if(q>.45) q-=.1; else max=Math.round(max*0.8); }
+  return out; }
 
-/* ---------- hashing ---------- */
-function hashText(t){ try{ if(window.crypto&&crypto.subtle&&window.TextEncoder){ return crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)).then(function(b){ return 'sha256:'+Array.prototype.map.call(new Uint8Array(b),function(x){return ('0'+x.toString(16)).slice(-2);}).join(''); }); } }catch(e){}
-  var h=2166136261; for(var i=0;i<t.length;i++){ h^=t.charCodeAt(i); h=(h*16777619)>>>0; } return Promise.resolve('fnv1a:'+h.toString(16)); }
-
-/* ---------- finish / export ---------- */
-function buildOutputs(){
-  var isLoad=S.mode==='load', end=nowISO(), job=JSON.parse(JSON.stringify(S.job)), name, data;
-  if(isLoad){ job.loading={by:S.who,start:S.t0.load||end,end:end,items:S.load,vanPhoto:S.vanPhoto||'',device:navigator.userAgent}; delete job.check; data=job; name=job.job+'_job_LOADED.txt'; }
-  else { var res={}; job.items.forEach(function(it){ var s=statusOf(it), a=S.arr[it.id]||{}; res[it.id]={status:(s.t==='To check'?'Not checked':s.t),at:a.at||'',how:a.how||'',note:a.note||'',photo:a.photo||''}; });
-    data={format:'crescent-check-return',v:1,job:job.job,client:job.client||'',made:job.made||'',loading:job.loading?{by:job.loading.by,start:job.loading.start,end:job.loading.end}:null,arrival:{by:S.who,start:S.t0.arr||end,end:end,device:navigator.userAgent},results:res}; name=job.job+'_delivery_return.txt'; }
-  var body=JSON.stringify(data);
-  return hashText(body).then(function(h){ data.check=h; var txt=JSON.stringify(data,null,1);
-    return {isLoad:isLoad,end:end,dataName:name,dataText:txt,repName:job.job+(isLoad?'_loading_report.html':'_delivery_report.html'),repText:reportHTML(isLoad,end,h)}; });
-}
-function reportHTML(isLoad,end,h){
-  var j=S.job, c=counts(), rows='', prob='', lastEl='';
-  j.items.forEach(function(it){ if(!inScope(it)) return; var s=statusOf(it), a=isLoad?(S.load[it.id]||{}):(S.arr[it.id]||{});
-    if(it.el!==lastEl){ rows+='<tr><th colspan="5" style="background:#e9eef4;text-align:left">Elevation '+esc(it.el)+'</th></tr>'; lastEl=it.el; }
-    var col=s.k==='ok'?'#1f7a4d':(s.k==='bad'?'#c2101b':(s.k==='warn'?'#8a5a00':'#5b6878'));
-    rows+='<tr><td style="color:'+col+';font-weight:700">'+esc(s.t)+'</td><td>'+esc(it.name)+'<br><small>'+esc(it.size||'')+(it.info?' · '+esc(it.info):'')+'</small></td><td><small>'+esc(it.id)+'</small></td><td><small>'+esc(fmt(a.at))+'</small></td><td><small>'+esc(a.how==='scan'?'scanned':(a.how==='photo'?'scanned (photo)':(a.how?'by hand':'')))+(it.origin==='direct'?' · direct to site':'')+'</small></td></tr>';
-    if(!isLoad&&(s.k==='bad'||s.k==='warn'||(s.k==='todo'))){ prob+='<div style="border:1px solid #d6dee8;border-left:5px solid '+col+';padding:8px;margin:6px 0"><b>'+esc(s.t==='To check'?'Not checked':s.t)+'</b> · Elevation '+esc(it.el)+' · '+esc(it.name)+' <small>('+esc(it.id)+')</small>'+(a.note?'<br>'+esc(a.note):'')+(a.photo?'<br><img src="'+a.photo+'" style="max-width:420px;width:100%;margin-top:6px">':'')+'</div>'; } });
-  var st=isLoad?S.t0.load:S.t0.arr;
-  return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(j.job)+(isLoad?' loading report':' delivery report')+'</title><style>body{font:14px/1.4 Arial,sans-serif;margin:16px;color:#14202c}table{border-collapse:collapse;width:100%}td,th{border:1px solid #d6dee8;padding:5px 7px;vertical-align:top}h1{font-size:20px;margin:0 0 4px;border-top:4px solid #e30613;padding-top:8px}small{color:#5b6878}</style></head><body>'
-   +'<h1>'+(isLoad?'LOADING REPORT':'DELIVERY CHECK REPORT')+' · '+esc(j.job)+' '+esc(j.client||'')+'</h1>'
-   +'<p><b>'+(isLoad?'Loaded by':'Checked by')+':</b> '+esc(S.who||'(no name)')+'<br><b>Started:</b> '+esc(fmt(st||end))+' &nbsp; <b>Finished:</b> '+esc(fmt(end))
-   +(!isLoad&&j.loading&&j.loading.end?'<br><b>Loaded at the workshop:</b> '+esc(fmt(j.loading.end))+' by '+esc(j.loading.by||''):'')
-   +'<br><b>'+(isLoad?'Loaded':'Received')+':</b> '+c.ok+' of '+c.tot+(isLoad?'':' &nbsp; <b>Missing / damaged:</b> '+c.bad+' &nbsp; <b>Not loaded:</b> '+c.warn+' &nbsp; <b>Not checked:</b> '+c.todo)+(isLoad&&c.todo?' &nbsp; <b>NOT loaded on this trip:</b> '+c.todo:'')+'</p>'
-   +(isLoad&&S.vanPhoto?'<p><b>Loaded van:</b><br><img src="'+S.vanPhoto+'" style="max-width:520px;width:100%"></p>':'')
-   +(prob?'<h2 style="font-size:16px">Problems</h2>'+prob:'')
-   +'<h2 style="font-size:16px">All items</h2><table><tr><th>Status</th><th>Item</th><th>Label</th><th>Time</th><th>How</th></tr>'+rows+'</table>'
-   +'<p><small>Times come from the phone clock. Check code of the data file: '+esc(h)+'<br>Crescent Load &amp; Delivery Check v0.3</small></p></body></html>';
-}
-function fileOf(name,text,type){ try{ return new File([text],name,{type:type}); }catch(e){ return null; } }
-function download(name,text,type){ var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([text],{type:type})); a.download=name; document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },1500); }
-function share(o){ var fs=[fileOf(o.repName,o.repText,'text/html'),fileOf(o.dataName,o.dataText,'text/plain')].filter(Boolean);
-  if(fs.length&&navigator.canShare&&navigator.canShare({files:fs})){ return navigator.share({files:fs,title:S.job.job+(o.isLoad?' loading':' delivery check')}).then(function(){return true;}).catch(function(){return false;}); }
+/* ---------- finish ---------- */
+function hashText(t){ try{ if(window.crypto&&crypto.subtle&&window.TextEncoder) return crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)).then(function(b){ return 'sha256:'+Array.prototype.map.call(new Uint8Array(b),function(x){return ('0'+x.toString(16)).slice(-2);}).join(''); }); }catch(e){}
+  var h=2166136261; for(var i=0;i<t.length;i++){ h^=t.charCodeAt(i); h=Math.imul(h,16777619)>>>0; } return Promise.resolve('fnv1a:'+h.toString(16)); }
+function problems(){ var miss=[], nophoto=[];
+  if(isLoad()) return {miss:miss,nophoto:nophoto};
+  S.job.lines.forEach(function(l){ if(l.codes.length){ loadedCodes(l).forEach(function(c){ if(!S.arr[c]) miss.push(c); }); l.codes.forEach(function(c){ var a=S.arr[c]; if(a&&a.st==='damaged'&&!a.photo) nophoto.push(l.name); }); }
+    else { var h=S.hand[l.k]||{}, r=handLoaded(l)-(+h.ok||0)-(+h.missing||0)-(+h.damaged||0); if(r>0) miss.push(l.k); if(+h.damaged&&!h.photo) nophoto.push(l.name); } });
+  return {miss:miss,nophoto:nophoto}; }
+function finish(){
+  var note=$('#finNote'), t=totals();
+  if(!S.who){ note.textContent='Type your name at the top first.'; note.style.color='var(--bad)'; return; }
+  var pr=problems();
+  if(pr.nophoto.length){ note.textContent='Damaged without a photo: '+pr.nophoto.join(', ')+'. Open it and take the photo.'; note.style.color='var(--bad)'; return; }
+  if(!finish.ok){ var w=isLoad()?(t.exp-t.done):pr.miss.length;
+    if(w>0){ finish.ok=true; note.textContent=isLoad()?(w+' item(s) not scanned. They will be "not loaded on this trip". Press Finish again to confirm.'):(w+' loaded item(s) were not scanned here. They will be reported MISSING. Press Finish again to confirm.'); note.style.color='var(--warn)'; return; } }
+  finish.ok=false; var end=nowISO(), j=S.job, data, name;
+  if(isLoad()){ var codes={}; Object.keys(S.scans).forEach(function(c){ codes[c]=S.scans[c].at; }); var hand={}; j.lines.forEach(function(l){ if(!l.codes.length&&S.hand[l.k]) hand[l.k]=+S.hand[l.k]; });
+    data=JSON.parse(JSON.stringify(j)); data.loading={by:S.who,start:S.t0||end,end:end,codes:codes,hand:hand,device:navigator.userAgent}; delete data.check;
+    name=j.job+'_'+j.stage.name.replace(/[^A-Za-z0-9]+/g,'-')+'_LOADED.txt'; }
+  else { var cd={}; j.lines.forEach(function(l){ l.codes.forEach(function(c){ var a=S.arr[c]; if(a) cd[c]=a; else if(j.loading&&j.loading.codes&&j.loading.codes[c]) cd[c]={st:'missing',at:end,how:'not scanned',note:'not found on arrival',photo:''}; }); });
+    var hd={}; j.lines.forEach(function(l){ if(l.codes.length) return; var h=S.hand[l.k]||{}, o={ok:+h.ok||0,missing:+h.missing||0,damaged:+h.damaged||0,note:h.note||'',photo:h.photo||''}, r=handLoaded(l)-o.ok-o.missing-o.damaged; if(r>0) o.missing+=r; hd[l.k]=o; });
+    data={format:'crescent-check-return',v:2,job:j.job,client:j.client||'',pid:j.pid,stage:j.stage,loading:j.loading?{by:j.loading.by,start:j.loading.start,end:j.loading.end}:null,arrival:{by:S.who,start:S.t0||end,end:end,device:navigator.userAgent},codes:cd,hand:hd};
+    name=j.job+'_'+j.stage.name.replace(/[^A-Za-z0-9]+/g,'-')+'_ARRIVAL.txt'; }
+  note.textContent='Preparing the file…';
+  hashText(JSON.stringify(data)).then(function(h){ data.check=h; S.done={name:name,text:JSON.stringify(data),end:end,load:isLoad()}; save(); render(); }); }
+function share(o){ var f=null; try{ f=new File([o.text],o.name,{type:'text/plain'}); }catch(e){}
+  if(f&&navigator.canShare&&navigator.canShare({files:[f]})) return navigator.share({files:[f],title:S.job.job+' '+S.job.stage.name}).then(function(){return true;}).catch(function(){return false;});
   return Promise.resolve(null); }
+function download(o){ var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([o.text],{type:'text/plain'})); a.download=o.name; document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },1500); }
 
 /* ---------- UI ---------- */
-var flashMsg=null;
 function flash(m){ flashMsg=m; render(); }
 function render(){
   var A=$('#app');
-  if(!S){ $('#hsub').textContent='v0.3 test · no job loaded'; var old=restore();
-    A.innerHTML='<div class="card"><h2>Start</h2><p class="small">Load the job file you received (for example <b>1611F_job.txt</b>). At the workshop it starts the loading check. A file that already has the loading in it starts the arrival check.</p>'
-      +'<div class="row"><button class="pri grow" id="pick">Load job file</button></div>'+(old&&old.job?'<div class="row" style="margin-top:8px"><button class="grow" id="resume">Continue '+esc(old.job.job)+' ('+(old.mode==='load'?'loading':'arrival')+')</button></div>':'')
+  if(!S){ $('#hsub').textContent=VER+' · no file loaded'; var old=restore();
+    A.innerHTML='<div class="card"><h2>Start</h2><p class="small">Open the check file made by the Project Manager (Delivery tab › <b>Check file (phone)</b>). A new file starts the <b>loading</b> at the workshop; a file that already has the loading in it starts the <b>arrival</b> check on site.</p>'
+      +'<div class="row"><button class="pri grow" id="pick">Open check file</button></div>'+(old&&old.job?'<div class="row" style="margin-top:8px"><button class="grow" id="resume">Continue '+esc(old.job.job+' '+old.job.stage.name)+' ('+(old.mode==='load'?'loading':'arrival')+')</button></div>':'')
       +(flashMsg?'<p class="msg '+flashMsg.k+'" style="margin-top:10px">'+esc(flashMsg.t)+'</p>':'')+'<p class="small" style="margin:10px 0 0">'+esc(diagLine())+'</p></div>';
-    $('#pick').onclick=function(){ $('#jobFile').click(); }; var rs=$('#resume'); if(rs) rs.onclick=function(){ S=old; flashMsg=S.photosDropped?{k:'warn',t:'Photos taken before were not kept by the phone. Take them again.'}:null; render(); }; return; }
+    flashMsg=null; $('#pick').onclick=function(){ $('#jobFile').click(); }; var rs=$('#resume'); if(rs) rs.onclick=function(){ S=old; render(); }; return; }
   if(S.done){ renderDone(A); return; }
-  var c=counts(), isLoad=S.mode==='load';
-  $('#hsub').textContent=S.job.job+' · '+(S.job.client||'')+' · '+(isLoad?'LOADING (workshop)':'ARRIVAL (site)');
-  var h='<div class="card"><div class="seg"><button data-m="load" class="'+(isLoad?'on':'')+'">Loading</button><button data-m="arr" class="'+(!isLoad?'on':'')+'">Arrival</button></div>'
-    +'<div style="margin-top:10px"><input type="text" id="who" placeholder="Your name" value="'+esc(S.who)+'"></div>'
-    +'<div style="margin-top:10px" class="bar"><i style="width:'+(c.tot?Math.round(100*c.ok/c.tot):0)+'%"></i></div>'
-    +'<div class="stats" style="margin-top:8px"><span class="pill ok">'+c.ok+' of '+c.tot+' '+(isLoad?'loaded':'received')+'</span>'+(c.bad?'<span class="pill bad">'+c.bad+' missing / damaged</span>':'')+(c.warn?'<span class="pill warn">'+c.warn+' not loaded</span>':'')+'<span class="pill">'+c.todo+' to do</span></div>'
-    +(!isLoad&&!(S.job.loading&&S.job.loading.end)?'<p class="msg warn" style="margin-top:10px">This file has no loading check from the workshop. Missing items cannot be told apart from items never loaded.</p>':'')
+  var t=totals(), L=isLoad();
+  $('#hsub').textContent=S.job.job+' · '+S.job.stage.name+' · '+(L?'LOADING (workshop)':'ARRIVAL (site)');
+  var h='<div class="card"><div class="small" style="margin-bottom:6px"><b>'+esc(S.job.client||'')+'</b>'+(S.job.site?' · '+esc(S.job.site):'')+(S.job.stage.date?' · load date '+esc(S.job.stage.date):'')+(!L&&S.job.loading?'<br>Loaded by '+esc(S.job.loading.by)+' · '+esc(fmt(S.job.loading.end)):'')+'</div>'
+    +'<input type="text" id="who" placeholder="Your name" value="'+esc(S.who)+'">'
+    +'<div style="margin-top:10px" class="bar"><i style="width:'+(t.exp?Math.round(100*t.done/t.exp):0)+'%"></i></div>'
+    +'<div class="stats" style="margin-top:8px"><span class="pill ok">'+t.done+' of '+t.exp+' '+(L?'loaded':'checked')+'</span>'+(t.bad?'<span class="pill bad">'+t.bad+' missing / damaged</span>':'')+'</div>'
     +(flashMsg?'<p class="msg '+flashMsg.k+'" style="margin-top:10px">'+esc(flashMsg.t)+'</p>':'')
     +'<div class="row" style="margin-top:10px"><button class="pri grow" id="bScan">Scan labels</button><button class="grow" id="bShot">Scan from photo</button></div>'
-    +'<div class="row" style="margin-top:8px"><input type="text" id="code" class="grow" style="width:auto" placeholder="or type the label code" autocapitalize="characters"><button id="bCode">OK</button></div></div>';
-  h+='<div class="card"><div class="seg"><button data-f="all" class="'+(filt==='all'?'on':'')+'">All</button><button data-f="todo" class="'+(filt==='todo'?'on':'')+'">To do</button><button data-f="prob" class="'+(filt==='prob'?'on':'')+'">Problems</button></div>';
-  var last='', n=0;
-  S.job.items.forEach(function(it){ if(!inScope(it)) return; var s=statusOf(it);
-    if(filt==='todo'&&s.k!=='todo') return; if(filt==='prob'&&s.k!=='bad'&&s.k!=='warn') return; n++;
-    if(it.el!==last){ h+='<div class="el">Elevation '+esc(it.el)+'</div>'; last=it.el; }
-    var a=S.arr[it.id]||{}, cls=s.k==='ok'?'ok':(s.k==='bad'?'bad':(s.k==='warn'?'warn':''));
-    h+='<div class="it '+cls+'" data-id="'+esc(it.id)+'"><div class="top"><div class="grow"><div class="nm">'+esc(it.name)+'</div><div class="sz">'+esc(it.size||'')+(it.info?' · '+esc(it.info):'')+(it.origin==='hand'?' · no label':'')+(it.origin==='direct'?' · direct to site':'')+'</div><div class="code">'+esc(it.id)+'</div></div><span class="pill '+(cls||'')+'">'+esc(s.t)+'</span></div>';
-    if(openId===it.id){ h+='<div class="act">';
-      if(isLoad){ h+='<div class="row">'+(loadedOf(it.id)?'<button class="sm badb" data-a="unload">Undo loaded</button>':'<button class="sm okb" data-a="hand">Loaded (by hand)</button>')+'</div>'; }
-      else { h+='<div class="row"><button class="sm okb" data-a="hand">Received</button><button class="sm badb" data-a="missing">Missing</button><button class="sm badb" data-a="damaged">Damaged</button>'+(a.st?'<button class="sm" data-a="clear">Clear</button>':'')+'</div>'
-        +(a.st==='damaged'||a.st==='missing'?'<textarea rows="2" data-note placeholder="What is wrong?">'+esc(a.note||'')+'</textarea><div class="row"><button class="sm" data-a="photo">'+(a.photo?'Retake photo':'Take photo')+'</button>'+(a.st==='damaged'&&!a.photo?'<span class="small">A photo is needed for damage.</span>':'')+'</div>'+(a.photo?'<img src="'+a.photo+'" alt="photo of the problem">':''):''); }
-      h+='</div>'; }
+    +'<div class="row" style="margin-top:8px"><input type="text" id="code" class="grow" style="width:auto" placeholder="or type the label code" autocapitalize="characters"><button id="bCode">OK</button></div></div><div class="card">';
+  var last='';
+  S.job.lines.forEach(function(l){ var st=lineState(l); if(!L&&st.exp===0&&!l.codes.some(function(c){return S.arr[c];})) return;
+    if(l.el!==last){ h+='<div class="el">'+(l.el==='Extras'?'Extras':'Elevation '+esc(l.el))+'</div>'; last=l.el; }
+    var full=st.done>=st.exp, cls=st.bad?'bad':(full?'ok':'');
+    h+='<div class="it '+cls+'" data-k="'+esc(l.k)+'"><div class="top"><div class="grow"><div class="nm">'+esc(l.name)+'</div><div class="sz">'+esc(l.size||'')+(l.unit?' · packs':'')+(l.codes.length?'':' · no label, count by hand')+'</div></div><span class="pill '+cls+'">'+st.done+' / '+st.exp+'</span></div>';
+    if(openK===l.k) h+='<div class="act">'+detail(l)+'</div>';
     h+='</div>'; });
-  if(!n) h+='<p class="small" style="margin-top:12px">Nothing in this list.</p>';
-  h+='</div><div class="card">'+(isLoad?'<div class="row" style="margin-bottom:8px"><button class="grow" id="bVan">'+(S.vanPhoto?'Retake photo of the loaded van':'Photo of the loaded van')+'</button></div>'+(S.vanPhoto?'<img src="'+S.vanPhoto+'" alt="loaded van" style="max-width:100%;border-radius:8px;margin-bottom:8px">':''):'')
-    +'<button class="pri" style="width:100%" id="bFin">'+(isLoad?'Finish loading':'Finish arrival check')+'</button><p class="small" id="finNote" style="margin:8px 0 0"></p>'
-    +'<div class="row" style="margin-top:10px"><button class="sm" id="bOther">Load another job file</button></div></div>';
-  A.innerHTML=h; flashMsg=null;
-  A.querySelectorAll('[data-m]').forEach(function(b){ b.onclick=function(){ S.mode=b.dataset.m; openId=null; save(); render(); }; });
-  A.querySelectorAll('[data-f]').forEach(function(b){ b.onclick=function(){ filt=b.dataset.f; render(); }; });
+  h+='</div><div class="card"><button class="pri" style="width:100%" id="bFin">'+(L?'Finish loading':'Finish arrival check')+'</button><p class="small" id="finNote" style="margin:8px 0 0"></p>'
+    +'<div class="row" style="margin-top:10px"><button class="sm" id="bOther">Open another check file</button></div></div>';
+  A.innerHTML=h; flashMsg=null; wire(A); }
+function stepper(id,val,label){ return '<div class="row"><span class="grow small">'+label+'</span><button class="sm" data-dec="'+id+'">−</button><b style="min-width:28px;text-align:center">'+val+'</b><button class="sm" data-inc="'+id+'">+</button></div>'; }
+function detail(l){ var h='';
+  if(isLoad()){ if(l.codes.length){ var sc=l.codes.filter(function(c){return S.scans[c];}); h+='<div class="small">Scanned: '+(sc.length?sc.map(function(c){return esc(c.split('/').pop());}).join(', '):'none')+'</div>'+sc.map(function(c){ return '<div class="row"><span class="code grow">'+esc(c)+'</span><button class="sm" data-unscan="'+esc(c)+'">Undo</button></div>'; }).join(''); }
+    else h+=stepper('n',+S.hand[l.k]||0,'Loaded');
+    return h; }
+  if(l.codes.length){ var list=l.codes.filter(function(c){ return S.arr[c]||(S.job.loading&&(S.job.loading.codes||{})[c]); });
+    list.forEach(function(c){ var a=S.arr[c]||{}; h+='<div style="border-top:1px solid var(--line);padding-top:6px"><div class="row"><span class="code grow">'+esc(c)+'</span><span class="pill '+(a.st==='ok'?'ok':(a.st?'bad':''))+'">'+(a.st==='ok'?'Received':(a.st?a.st.toUpperCase():'not scanned'))+'</span></div>'
+      +'<div class="row" style="margin-top:6px"><button class="sm badb" data-st="damaged" data-c="'+esc(c)+'">Damaged</button><button class="sm badb" data-st="missing" data-c="'+esc(c)+'">Missing</button>'+(a.st?'<button class="sm" data-st="clear" data-c="'+esc(c)+'">Clear</button>':'')+'</div>'
+      +(a.st&&a.st!=='ok'?'<textarea rows="2" data-note="'+esc(c)+'" placeholder="What is wrong?" style="margin-top:6px">'+esc(a.note||'')+'</textarea><div class="row" style="margin-top:6px"><button class="sm" data-ph="'+esc(c)+'">'+(a.photo?'Retake photo':'Take photo')+'</button>'+(a.st==='damaged'&&!a.photo?'<span class="small">A photo is needed for damage.</span>':'')+'</div>'+(a.photo?'<img src="'+a.photo+'" alt="photo">':''):'')+'</div>'; });
+    return h||'<div class="small">Nothing from this line was loaded.</div>'; }
+  var o=S.hand[l.k]||{}; h+=stepper('ok',+o.ok||0,'Received')+stepper('missing',+o.missing||0,'Missing')+stepper('damaged',+o.damaged||0,'Damaged');
+  if(+o.missing||+o.damaged) h+='<textarea rows="2" data-hnote placeholder="What is wrong?">'+esc(o.note||'')+'</textarea><div class="row"><button class="sm" data-hph>'+(o.photo?'Retake photo':'Take photo')+'</button></div>'+(o.photo?'<img src="'+o.photo+'" alt="photo">':'');
+  return h; }
+function wire(A){
   $('#who').onchange=function(e){ S.who=e.target.value.trim(); save(); };
-  $('#bScan').onclick=openScanner;
-  $('#bShot').onclick=function(){ shotFor={t:'scan'}; $('#shot').click(); };
-  $('#bCode').onclick=function(){ var v=$('#code').value.trim().toUpperCase(); if(!v) return; lastScan={code:'',t:0}; var r=onCode(v,'hand'); if(r){ beep(r.k==='ok'); flash(r); } };
-  var bv=$('#bVan'); if(bv) bv.onclick=function(){ shotFor={t:'van'}; $('#shot').click(); };
-  $('#bOther').onclick=function(){ $('#jobFile').click(); };
-  $('#bFin').onclick=finish;
-  A.querySelectorAll('.it').forEach(function(d){ var id=d.dataset.id;
-    d.querySelector('.top').onclick=function(){ openId=openId===id?null:id; render(); };
-    d.querySelectorAll('[data-a]').forEach(function(b){ b.onclick=function(){ act(id,b.dataset.a); }; });
-    var nt=d.querySelector('[data-note]'); if(nt) nt.onchange=function(){ if(S.arr[id]){ S.arr[id].note=nt.value.trim(); save(); } }; });
-}
-function act(id,a){
-  if(a==='hand'){ if(S.mode==='arr'&&S.arr[id]) delete S.arr[id]; mark(id,'hand'); openId=null; }
-  else if(a==='unload'){ delete S.load[id]; }
-  else if(a==='clear'){ delete S.arr[id]; }
-  else if(a==='missing'||a==='damaged'){ var o=S.arr[id]||{}; S.arr[id]={st:a,at:nowISO(),how:'hand',note:o.note||'',photo:o.photo||''}; if(!S.t0.arr) S.t0.arr=nowISO(); }
-  else if(a==='photo'){ shotFor={t:'item',id:id}; $('#shot').click(); return; }
-  save(); render();
-}
-function finish(){
-  var c=counts(), isLoad=S.mode==='load', note=$('#finNote');
-  if(!S.who){ note.textContent='Type your name at the top first.'; note.style.color='var(--bad)'; return; }
-  if(!isLoad){ var nd=S.job.items.filter(function(it){ var a=S.arr[it.id]; return a&&a.st==='damaged'&&!a.photo; }); if(nd.length){ note.textContent=nd.length+' damaged item(s) have no photo yet. Open them (Problems) and take the photo.'; note.style.color='var(--bad)'; filt='prob'; return; } }
-  if(c.todo&&!finish.ok){ finish.ok=true; note.textContent=c.todo+' item(s) are not '+(isLoad?'loaded':'checked')+'. They will be reported as '+(isLoad?'"not loaded on this trip"':'"not checked"')+'. Press Finish again to confirm.'; note.style.color='var(--warn)'; return; }
-  finish.ok=false; note.textContent='Preparing the files…'; note.style.color='';
-  buildOutputs().then(function(o){ S.done=o; save(); render(); });
-}
-function renderDone(A){
-  var o=S.done, c=counts();
-  $('#hsub').textContent=S.job.job+' · '+(o.isLoad?'loading finished':'arrival check finished');
-  A.innerHTML='<div class="card"><h2>'+(o.isLoad?'Loading finished':'Arrival check finished')+'</h2><p>'+c.ok+' of '+c.tot+' '+(o.isLoad?'loaded':'received')+(c.bad?' · '+c.bad+' missing / damaged':'')+(c.warn?' · '+c.warn+' not loaded':'')+(c.todo?' · '+c.todo+(o.isLoad?' not loaded on this trip':' not checked'):'')+'<br><span class="small">Finished '+esc(fmt(o.end))+' by '+esc(S.who)+'</span></p>'
-    +'<p class="small">'+(o.isLoad?'Send both files to the office. Send <b>'+esc(o.dataName)+'</b> to the fitter: it is the job file with the loading inside.':'Send both files back to Crescent now.')+'</p>'
-    +'<div class="row"><button class="pri grow" id="bShare">Send (WhatsApp / share)</button></div>'
-    +'<div class="row" style="margin-top:8px"><button class="grow" id="dRep">Save report</button><button class="grow" id="dDat">Save data file</button></div>'
-    +'<p class="small" id="shNote" style="margin:8px 0 0"></p>'
-    +'<div class="row" style="margin-top:14px"><button class="sm" id="bBack">Back to the list</button><button class="sm" id="bNew">Start another job</button></div></div>';
-  $('#bShare').onclick=function(){ share(o).then(function(r){ $('#shNote').textContent=r===null?'Sharing files is not available on this device. Use the two Save buttons and send the files by hand.':(r?'Share opened. Check the message was sent.':'Share cancelled.'); }); };
-  $('#dRep').onclick=function(){ download(o.repName,o.repText,'text/html'); };
-  $('#dDat').onclick=function(){ download(o.dataName,o.dataText,'text/plain'); };
+  $('#bScan').onclick=openScanner; $('#bShot').onclick=function(){ shotFor={t:'scan'}; $('#shot').click(); };
+  $('#bCode').onclick=function(){ var v=$('#code').value.trim().toUpperCase(); if(!v) return; lastScan={code:'',t:0}; var r=onCode(v,'typed'); if(r){ beep(r.k==='ok'); flash(r); } };
+  $('#bOther').onclick=function(){ $('#jobFile').click(); }; $('#bFin').onclick=finish;
+  A.querySelectorAll('.it').forEach(function(d){ var k=d.dataset.k, l=S.job.lines.find(function(x){return x.k===k;});
+    d.querySelector('.top').onclick=function(){ openK=openK===k?null:k; render(); };
+    d.querySelectorAll('[data-unscan]').forEach(function(b){ b.onclick=function(){ delete S.scans[b.dataset.unscan]; save(); render(); }; });
+    d.querySelectorAll('[data-st]').forEach(function(b){ b.onclick=function(){ var c=b.dataset.c, a=S.arr[c]||{}; if(!S.t0) S.t0=nowISO();
+      if(b.dataset.st==='clear') delete S.arr[c]; else S.arr[c]={st:b.dataset.st,at:nowISO(),how:'hand',note:a.note||'',photo:a.photo||'',notLoaded:!!(S.job.loading&&!(S.job.loading.codes||{})[c])}; save(); render(); }; });
+    d.querySelectorAll('[data-note]').forEach(function(t){ t.onchange=function(){ if(S.arr[t.dataset.note]){ S.arr[t.dataset.note].note=t.value.trim(); save(); } }; });
+    d.querySelectorAll('[data-ph]').forEach(function(b){ b.onclick=function(){ shotFor={t:'code',c:b.dataset.ph}; $('#shot').click(); }; });
+    var step=function(f,dv){ if(!S.t0) S.t0=nowISO(); if(isLoad()){ S.hand[k]=Math.max(0,(+S.hand[k]||0)+dv); } else { var o=S.hand[k]||(S.hand[k]={}); o[f]=Math.max(0,(+o[f]||0)+dv); } save(); render(); };
+    d.querySelectorAll('[data-inc]').forEach(function(b){ b.onclick=function(){ step(b.dataset.inc,1); }; });
+    d.querySelectorAll('[data-dec]').forEach(function(b){ b.onclick=function(){ step(b.dataset.dec,-1); }; });
+    var hn=d.querySelector('[data-hnote]'); if(hn) hn.onchange=function(){ (S.hand[k]=S.hand[k]||{}).note=hn.value.trim(); save(); };
+    var hp=d.querySelector('[data-hph]'); if(hp) hp.onclick=function(){ shotFor={t:'hand',k:k}; $('#shot').click(); }; }); }
+function renderDone(A){ var o=S.done, t=totals();
+  $('#hsub').textContent=S.job.job+' · '+S.job.stage.name+' · finished';
+  A.innerHTML='<div class="card"><h2>'+(o.load?'Loading finished':'Arrival check finished')+'</h2><p>'+t.done+' of '+t.exp+(o.load?' loaded':' checked')+(t.bad?' · '+t.bad+' missing / damaged':'')+'<br><span class="small">Finished '+esc(fmt(o.end))+' by '+esc(S.who)+'</span></p>'
+    +'<p class="small">Send <b>'+esc(o.name)+'</b> to the office now. They import it in the Project Manager (Delivery tab › Import check result).'+(o.load?' The office then sends the fitters the arrival file.':'')+'</p>'
+    +'<div class="row"><button class="pri grow" id="bShare">Send (WhatsApp / share)</button></div><div class="row" style="margin-top:8px"><button class="grow" id="bSave">Save the file</button></div><p class="small" id="shNote" style="margin:8px 0 0"></p>'
+    +'<div class="row" style="margin-top:14px"><button class="sm" id="bBack">Back to the list</button><button class="sm" id="bNew">Start another check</button></div></div>';
+  $('#bShare').onclick=function(){ share(o).then(function(r){ $('#shNote').textContent=r===null?'Sharing files is not available here. Use "Save the file" and send it by hand.':(r?'Share opened. Check the message was sent.':'Share cancelled.'); }); };
+  $('#bSave').onclick=function(){ download(o); };
   $('#bBack').onclick=function(){ S.done=null; save(); render(); };
-  $('#bNew').onclick=function(){ S=null; forget(); render(); };
-}
+  $('#bNew').onclick=function(){ S=null; forget(); render(); }; }
 
 /* ---------- inputs ---------- */
 $('#jobFile').onchange=function(e){ var f=e.target.files[0]; e.target.value=''; if(!f) return; var r=new FileReader();
-  r.onload=function(){ var j=null; try{ j=JSON.parse(r.result); }catch(x){} if(!validJob(j)){ flash({k:'bad',t:'This is not a Crescent job file.'}); return; } S=newSession(j); openId=null; filt='all'; save(); flashMsg={k:'ok',t:'Job '+j.job+' loaded: '+j.items.length+' items.'}; render(); };
+  r.onload=function(){ var j=null; try{ j=JSON.parse(r.result); }catch(x){}
+    if(!validJob(j)){ flash({k:'bad',t:'This is not a check file from the Project Manager (Delivery tab › Check file (phone)).'}); return; }
+    S=newSession(j); openK=null; save(); flashMsg={k:'ok',t:j.job+' '+j.stage.name+': '+(S.mode==='load'?'LOADING check':'ARRIVAL check')+' started.'}; render(); };
   r.readAsText(f); };
 $('#shot').onchange=function(e){ var f=e.target.files[0]; e.target.value=''; var w=shotFor; shotFor=null; if(!f||!w||!S) return;
-  if(w.t==='scan'){ readImage(f,1600,.8).then(function(im){ return decodeFrom(im.img,im.w,im.h); }).then(function(txt){ if(!txt){ flash({k:'warn',t:'No QR found in the photo. Get closer and keep the label flat.'}); return; } lastScan={code:'',t:0}; var r=onCode(txt,'photo'); beep(r&&r.k==='ok'); flash(r); }).catch(function(){ flash({k:'warn',t:'Could not read the photo.'}); }); }
-  else readImage(f,1100,.6).then(function(im){ if(w.t==='van') S.vanPhoto=im.data; else if(S.arr[w.id]) S.arr[w.id].photo=im.data; save(); render(); }).catch(function(){ flash({k:'warn',t:'Could not read the photo.'}); }); };
+  loadImg(f).then(function(img){
+    if(w.t==='scan') return decodeFrom(img,img.width,img.height).then(function(txt){ if(!txt){ flash({k:'warn',t:'No QR found in the photo. Get closer and keep the label flat.'}); return; } lastScan={code:'',t:0}; var r=onCode(txt,'photo'); beep(r&&r.k==='ok'); flash(r); });
+    var ph=smallPhoto(img); if(w.t==='code'&&S.arr[w.c]) S.arr[w.c].photo=ph; if(w.t==='hand') (S.hand[w.k]=S.hand[w.k]||{}).photo=ph;
+    if(!save()) flash({k:'warn',t:'The phone memory for this page is full – the photo may be lost if the page closes. Finish and send soon.'}); else render(); }).catch(function(){ flash({k:'warn',t:'Could not read the photo.'}); }); };
 $('#scanClose').onclick=closeScanner;
-try{ if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost')){
-  navigator.serviceWorker.register('sw.js').then(function(){ return navigator.serviceWorker.ready; }).then(function(){ offlineReady=true; if(!S) render(); }).catch(function(){});
-} }catch(e){}
+try{ if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost')){ navigator.serviceWorker.register('sw.js').then(function(){ return navigator.serviceWorker.ready; }).then(function(){ offlineReady=true; if(!S) render(); }).catch(function(){}); } }catch(e){}
 render();
 </script>
 </body>
