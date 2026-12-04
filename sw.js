@@ -1,10 +1,9 @@
 /* Crescent Load & Delivery Check - keeps the app on the phone so it opens with no signal */
-var CACHE='crescent-check-v0.4c';
-var OWN=['./','./index.html','./manifest.webmanifest','./icon-180.png','./icon-512.png'];
-var LIB='https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js';
+var CACHE='crescent-check-v0.4d';
+var OWN=['./','./index.html','./jsQR.js','./manifest.webmanifest','./icon-180.png','./icon-512.png'];
 self.addEventListener('install',function(e){
   e.waitUntil(caches.open(CACHE).then(function(c){
-    return c.addAll(OWN).then(function(){ return c.add(LIB).catch(function(){}); });
+    return c.addAll(OWN);
   }).then(function(){ return self.skipWaiting(); }));
 });
 self.addEventListener('activate',function(e){

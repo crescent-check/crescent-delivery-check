@@ -71,12 +71,12 @@ input[type=text],textarea{font:inherit;width:100%;border:1px solid var(--line);b
 <input type="file" id="jobFile" accept=".txt,.json,text/plain,application/json" hidden>
 <input type="file" id="shot" accept="image/*" capture="environment" hidden>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js" onerror="window.__noJsQR=true"></script>
+<script src="jsQR.js"></script><!-- QR reader kept inside the app (jsQR, Apache-2.0, see jsQR-LICENSE.txt) – no outside site needed -->
 <script>
 "use strict";
 /* Crescent Load & Delivery Check v0.4 (02/12/2026): the phone ONLY scans. The Project Manager makes the file (Delivery tab › Check file),
    the phone scans the loading or the arrival and sends ONE file back; the PM imports it and shows the lists, the report and the snags. */
-var VER='v0.4c', offlineReady=false;
+var VER='v0.4d', offlineReady=false;
 var KEY='crescent-check-v2', S=null, openK=null, shotFor=null, lastScan={code:'',t:0}, stream=null, scanning=false, flashMsg=null;
 var $=function(q){return document.querySelector(q);};
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});};
@@ -120,7 +120,7 @@ var detector=null; try{ if('BarcodeDetector' in window) detector=new BarcodeDete
 function canDecode(){ return !!detector||typeof window.jsQR==='function'; }
 function camProblem(){
   if(window.isSecureContext===false||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) return 'This browser does not give the camera to this page (it happens when the link is opened inside WhatsApp or the Claude app). Open the link in Safari.';
-  if(!canDecode()) return 'The QR reader did not load (it needs internet the first time). Reload the page with signal.'; return ''; }
+  if(!canDecode()) return 'The QR reader file (jsQR.js) did not load. Close the page and open it again.'; return ''; }
 function diagLine(){ return 'Live camera: '+(camProblem()?'not available':'available')+' · QR reader: '+(canDecode()?'loaded':'NOT loaded')+' · Share: '+(navigator.share?'available':'not available')+' · Works with no signal: '+(offlineReady?'ready':'not yet (open it once with signal)'); }
 function decodeFrom(src,w,h){ if(detector) return detector.detect(src).then(function(r){ return r&&r.length?r[0].rawValue:null; }).catch(function(){ return decodeCanvas(src,w,h); }); return Promise.resolve(decodeCanvas(src,w,h)); }
 function decodeCanvas(src,w,h){ if(typeof window.jsQR!=='function') return null; var cv=$('#cv'); var sc=Math.min(1,1280/Math.max(w,h)); cv.width=Math.round(w*sc); cv.height=Math.round(h*sc);
