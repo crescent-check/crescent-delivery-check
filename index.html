@@ -76,7 +76,7 @@ input[type=text],textarea{font:inherit;width:100%;border:1px solid var(--line);b
 "use strict";
 /* Crescent Load & Delivery Check v0.4 (02/12/2026): the phone ONLY scans. The Project Manager makes the file (Delivery tab › Check file),
    the phone scans the loading or the arrival and sends ONE file back; the PM imports it and shows the lists, the report and the snags. */
-var VER='v0.4', offlineReady=false;
+var VER='v0.4c', offlineReady=false;
 var KEY='crescent-check-v2', S=null, openK=null, shotFor=null, lastScan={code:'',t:0}, stream=null, scanning=false, flashMsg=null;
 var $=function(q){return document.querySelector(q);};
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});};
@@ -119,7 +119,7 @@ function beep(ok){ try{ var C=window.AudioContext||window.webkitAudioContext; va
 var detector=null; try{ if('BarcodeDetector' in window) detector=new BarcodeDetector({formats:['qr_code']}); }catch(e){ detector=null; }
 function canDecode(){ return !!detector||typeof window.jsQR==='function'; }
 function camProblem(){
-  if(window.isSecureContext===false||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) return 'The live camera only works when this page is opened from its https web address.';
+  if(window.isSecureContext===false||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) return 'This browser does not give the camera to this page (it happens when the link is opened inside WhatsApp or the Claude app). Open the link in Safari.';
   if(!canDecode()) return 'The QR reader did not load (it needs internet the first time). Reload the page with signal.'; return ''; }
 function diagLine(){ return 'Live camera: '+(camProblem()?'not available':'available')+' · QR reader: '+(canDecode()?'loaded':'NOT loaded')+' · Share: '+(navigator.share?'available':'not available')+' · Works with no signal: '+(offlineReady?'ready':'not yet (open it once with signal)'); }
 function decodeFrom(src,w,h){ if(detector) return detector.detect(src).then(function(r){ return r&&r.length?r[0].rawValue:null; }).catch(function(){ return decodeCanvas(src,w,h); }); return Promise.resolve(decodeCanvas(src,w,h)); }
@@ -128,7 +128,8 @@ function decodeCanvas(src,w,h){ if(typeof window.jsQR!=='function') return null;
 function openScanner(){ var why=camProblem(); if(why){ flash({k:'warn',t:why+' Use "Scan from photo" or type the code.'}); return; }
   navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false}).then(function(st){
     stream=st; var v=$('#vid'); v.srcObject=st; $('#scan').style.display='flex'; scanning=true; $('#scanMsg').hidden=true; updTop(); v.play().then(loop,loop);
-  }).catch(function(){ flash({k:'warn',t:'Camera not allowed. Allow the camera for this page, or use "Scan from photo".'}); }); }
+  }).catch(function(err){ var n=(err&&err.name)||'';
+    flash({k:'bad',t:n==='NotAllowedError'?'The camera is blocked for this page. iPhone: tap "aA" in the Safari address bar › Website Settings › Camera › Allow (or Settings › Apps › Safari › Camera › Allow), then reload.':(n==='NotReadableError'?'The camera is in use by another app. Close the other app and try again.':'The camera did not start ('+(n||'unknown error')+'). Use "Scan from photo" and tell Claude this message.')}); }); }
 function updTop(){ var t=totals(); $('#scanTop').textContent=(isLoad()?'LOADING':'ARRIVAL')+' · '+t.done+' of '+t.exp+' · point at a label QR'; }
 function loop(){ if(!scanning) return; var v=$('#vid'); if(v.readyState<2||!v.videoWidth){ setTimeout(loop,150); return; }
   decodeFrom(v,v.videoWidth,v.videoHeight).then(function(txt){ if(txt){ var r=onCode(txt,'scan'); if(r){ var m=$('#scanMsg'); m.hidden=false; m.className='msg '+r.k; m.textContent=r.t; beep(r.k==='ok'); updTop(); } } setTimeout(loop,180); }); }
