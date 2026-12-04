@@ -76,7 +76,7 @@ input[type=text],textarea{font:inherit;width:100%;border:1px solid var(--line);b
 "use strict";
 /* Crescent Load & Delivery Check v0.4 (02/12/2026): the phone ONLY scans. The Project Manager makes the file (Delivery tab › Check file),
    the phone scans the loading or the arrival and sends ONE file back; the PM imports it and shows the lists, the report and the snags. */
-var VER='v0.4d', offlineReady=false;
+var VER='v0.4e', offlineReady=false;
 var KEY='crescent-check-v2', S=null, openK=null, shotFor=null, lastScan={code:'',t:0}, stream=null, scanning=false, flashMsg=null;
 var $=function(q){return document.querySelector(q);};
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});};
@@ -105,8 +105,11 @@ function totals(){ var t={exp:0,done:0,bad:0}; S.job.lines.forEach(function(l){ 
 function onCode(text,how){
   text=String(text||'').trim(); var t=Date.now(); if(text===lastScan.code&&t-lastScan.t<2500) return null; lastScan={code:text,t:t};
   var l=lineOf(text);
-  if(!l){ var p=text.split('/'); if(p.length>=4&&p[0]==='CR1'&&p[1]!==String(S.job.job)) return {k:'bad',t:'This label is from job '+p[1]+', not '+S.job.job+'. Nothing marked.'};
-    return {k:'bad',t:'Label '+text+' is not in '+S.job.stage.name+' of job '+S.job.job+'. Nothing marked.'}; }
+  if(!l){ var p=text.split('/'); if(p.length>=4&&p[0]==='CR1'&&p[1]!==String(S.job.job)) return {k:'bad',t:'Label '+text+' is from job '+p[1]+', not '+S.job.job+'. Nothing marked.'};
+    var els=[]; S.job.lines.forEach(function(x){ if(x.el!=='Extras'&&els.indexOf(x.el)<0) els.push(x.el); });
+    if(p.length>=4&&p[0]==='CR1'&&els.indexOf(p[2])<0) return {k:'bad',t:'Label '+text+' is job '+S.job.job+', Elevation '+p[2]+'. '+S.job.stage.name+' only has Elevation '+els.join(', ')+'. This label goes in another stage. Nothing marked.'};
+    if(p.length>=4&&p[0]==='CR1') return {k:'bad',t:'Label '+text+' is job '+S.job.job+', Elevation '+p[2]+', but that item is not in '+S.job.stage.name+' (it is in another stage or not ticked in the PM). Nothing marked.'};
+    return {k:'bad',t:'This QR ('+text+') is not a Crescent label. Nothing marked.'}; }
   if(!S.t0) S.t0=nowISO();
   if(isLoad()){ if(S.scans[text]) return {k:'warn',t:'Already scanned: '+l.name};
     var st=lineState(l); if(st.done>=l.need) return {k:'warn',t:'Already '+l.need+' of '+l.need+' '+l.name+' in this stage. This one stays at the workshop.'};
