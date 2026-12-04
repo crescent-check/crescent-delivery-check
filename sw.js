@@ -1,9 +1,9 @@
 /* Crescent Load & Delivery Check - keeps the app on the phone so it opens with no signal */
-var CACHE='crescent-check-v0.4e';
+var CACHE='crescent-check-v0.4f';
 var OWN=['./','./index.html','./jsQR.js','./manifest.webmanifest','./icon-180.png','./icon-512.png'];
 self.addEventListener('install',function(e){
   e.waitUntil(caches.open(CACHE).then(function(c){
-    return c.addAll(OWN);
+    return c.addAll(OWN.map(function(u){ return new Request(u,{cache:'reload'}); }));
   }).then(function(){ return self.skipWaiting(); }));
 });
 self.addEventListener('activate',function(e){
@@ -14,7 +14,7 @@ self.addEventListener('fetch',function(e){
   /* the page itself: always try the internet first, so a new version on GitHub shows at once; the saved copy only when there is no signal */
   var page=e.request.mode==='navigate'||/\/(index\.html)?$/.test(new URL(e.request.url).pathname);
   e.respondWith(caches.open(CACHE).then(function(c){
-    var net=fetch(e.request).then(function(r){ if(r&&(r.ok||r.type==='opaque')) c.put(e.request,r.clone()); return r; });
+    var net=fetch(e.request,page?{cache:'no-cache'}:undefined).then(function(r){ if(r&&(r.ok||r.type==='opaque')) c.put(e.request,r.clone()); return r; });
     if(page) return net.catch(function(){ return c.match(e.request,{ignoreSearch:true}).then(function(hit){ return hit||c.match('./index.html'); }); });
     return c.match(e.request,{ignoreSearch:true}).then(function(hit){ if(hit){ net.catch(function(){}); return hit; } return net; });
   }));

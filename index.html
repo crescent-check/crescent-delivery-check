@@ -76,7 +76,7 @@ input[type=text],textarea{font:inherit;width:100%;border:1px solid var(--line);b
 "use strict";
 /* Crescent Load & Delivery Check v0.4 (02/12/2026): the phone ONLY scans. The Project Manager makes the file (Delivery tab › Check file),
    the phone scans the loading or the arrival and sends ONE file back; the PM imports it and shows the lists, the report and the snags. */
-var VER='v0.4e', offlineReady=false;
+var VER='v0.4f', offlineReady=false;
 var KEY='crescent-check-v2', S=null, openK=null, shotFor=null, lastScan={code:'',t:0}, stream=null, scanning=false, flashMsg=null;
 var $=function(q){return document.querySelector(q);};
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});};
@@ -186,7 +186,7 @@ function render(){
     flashMsg=null; $('#pick').onclick=function(){ $('#jobFile').click(); }; var rs=$('#resume'); if(rs) rs.onclick=function(){ S=old; render(); }; return; }
   if(S.done){ renderDone(A); return; }
   var t=totals(), L=isLoad();
-  $('#hsub').textContent=S.job.job+' · '+S.job.stage.name+' · '+(L?'LOADING (workshop)':'ARRIVAL (site)');
+  $('#hsub').textContent=S.job.job+' · '+S.job.stage.name+' · '+(L?'LOADING (workshop)':'ARRIVAL (site)')+' · '+VER;
   var h='<div class="card"><div class="small" style="margin-bottom:6px"><b>'+esc(S.job.client||'')+'</b>'+(S.job.site?' · '+esc(S.job.site):'')+(S.job.stage.date?' · load date '+esc(S.job.stage.date):'')+(!L&&S.job.loading?'<br>Loaded by '+esc(S.job.loading.by)+' · '+esc(fmt(S.job.loading.end)):'')+'</div>'
     +'<input type="text" id="who" placeholder="Your name" value="'+esc(S.who)+'">'
     +'<div style="margin-top:10px" class="bar"><i style="width:'+(t.exp?Math.round(100*t.done/t.exp):0)+'%"></i></div>'
@@ -235,7 +235,7 @@ function wire(A){
     var hn=d.querySelector('[data-hnote]'); if(hn) hn.onchange=function(){ (S.hand[k]=S.hand[k]||{}).note=hn.value.trim(); save(); };
     var hp=d.querySelector('[data-hph]'); if(hp) hp.onclick=function(){ shotFor={t:'hand',k:k}; $('#shot').click(); }; }); }
 function renderDone(A){ var o=S.done, t=totals();
-  $('#hsub').textContent=S.job.job+' · '+S.job.stage.name+' · finished';
+  $('#hsub').textContent=S.job.job+' · '+S.job.stage.name+' · finished · '+VER;
   A.innerHTML='<div class="card"><h2>'+(o.load?'Loading finished':'Arrival check finished')+'</h2><p>'+t.done+' of '+t.exp+(o.load?' loaded':' checked')+(t.bad?' · '+t.bad+' missing / damaged':'')+'<br><span class="small">Finished '+esc(fmt(o.end))+' by '+esc(S.who)+'</span></p>'
     +'<p class="small">Send <b>'+esc(o.name)+'</b> to the office now. They import it in the Project Manager (Delivery tab › Import check result).'+(o.load?' The office then sends the fitters the arrival file.':'')+'</p>'
     +'<div class="row"><button class="pri grow" id="bShare">Send (WhatsApp / share)</button></div><div class="row" style="margin-top:8px"><button class="grow" id="bSave">Save the file</button></div><p class="small" id="shNote" style="margin:8px 0 0"></p>'
@@ -257,6 +257,7 @@ $('#shot').onchange=function(e){ var f=e.target.files[0]; e.target.value=''; var
     var ph=smallPhoto(img); if(w.t==='code'&&S.arr[w.c]) S.arr[w.c].photo=ph; if(w.t==='hand') (S.hand[w.k]=S.hand[w.k]||{}).photo=ph;
     if(!save()) flash({k:'warn',t:'The phone memory for this page is full – the photo may be lost if the page closes. Finish and send soon.'}); else render(); }).catch(function(){ flash({k:'warn',t:'Could not read the photo.'}); }); };
 $('#scanClose').onclick=closeScanner;
+try{ if('serviceWorker' in navigator&&navigator.serviceWorker.controller){ var rl=false; navigator.serviceWorker.addEventListener('controllerchange',function(){ if(rl||scanning) return; rl=true; location.reload(); }); } }catch(e){}
 try{ if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost')){ navigator.serviceWorker.register('sw.js').then(function(){ return navigator.serviceWorker.ready; }).then(function(){ offlineReady=true; if(!S) render(); }).catch(function(){}); } }catch(e){}
 render();
 </script>
