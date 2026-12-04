@@ -76,7 +76,7 @@ input[type=text],textarea{font:inherit;width:100%;border:1px solid var(--line);b
 "use strict";
 /* Crescent Load & Delivery Check v0.4 (02/12/2026): the phone ONLY scans. The Project Manager makes the file (Delivery tab › Check file),
    the phone scans the loading or the arrival and sends ONE file back; the PM imports it and shows the lists, the report and the snags. */
-var VER='v0.4g', offlineReady=false;
+var VER='v0.4h', offlineReady=false;
 var KEY='crescent-check-v2', S=null, openK=null, shotFor=null, lastScan={code:'',t:0}, stream=null, scanning=false, flashMsg=null;
 var $=function(q){return document.querySelector(q);};
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});};
@@ -239,9 +239,11 @@ function renderDone(A){ var o=S.done, t=totals();
   A.innerHTML='<div class="card"><h2>'+(o.load?'Loading finished':'Arrival check finished')+'</h2><p>'+t.done+' of '+t.exp+(o.load?' loaded':' checked')+(t.bad?' · '+t.bad+' missing / damaged':'')+'<br><span class="small">Finished '+esc(fmt(o.end))+' by '+esc(S.who)+'</span></p>'
     +'<p class="small">Send <b>'+esc(o.name)+'</b> to the office now. They import it in the Project Manager (Delivery tab › Import check result).'+(o.load?' The office then sends the fitters the arrival file.':'')+'</p>'
     +'<div class="row"><button class="pri grow" id="bShare">Send (WhatsApp / share)</button></div><div class="row" style="margin-top:8px"><button class="grow" id="bSave">Save the file</button></div><p class="small" id="shNote" style="margin:8px 0 0"></p>'
+    +(o.load?'<div class="row" style="margin-top:14px"><button class="pri grow" id="bArr">Check the arrival (on site) with this load</button></div><p class="small" style="margin:6px 0 0">On another phone (the fitters): open the same _LOADED.txt file in this app and the arrival check starts.</p>':'')
     +'<div class="row" style="margin-top:14px"><button class="sm" id="bBack">Back to the list</button><button class="sm" id="bNew">Start another check</button></div></div>';
   $('#bShare').onclick=function(){ share(o).then(function(r){ $('#shNote').textContent=r===null?'Sharing files is not available here. Use "Save the file" and send it by hand.':(r?'Share opened. Check the message was sent.':'Share cancelled.'); }); };
   $('#bSave').onclick=function(){ download(o); };
+  var ba=$('#bArr'); if(ba) ba.onclick=function(){ var j=JSON.parse(o.text); S=newSession(j); openK=null; save(); flashMsg={k:'ok',t:j.job+' '+j.stage.name+': ARRIVAL check started. Scan every label as it comes off the van.'}; render(); };
   $('#bBack').onclick=function(){ S.done=null; save(); render(); };
   $('#bNew').onclick=function(){ S=null; forget(); render(); }; }
 
