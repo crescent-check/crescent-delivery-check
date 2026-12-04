@@ -76,7 +76,7 @@ input[type=text],textarea{font:inherit;width:100%;border:1px solid var(--line);b
 "use strict";
 /* Crescent Load & Delivery Check v0.4 (02/12/2026): the phone ONLY scans. The Project Manager makes the file (Delivery tab › Check file),
    the phone scans the loading or the arrival and sends ONE file back; the PM imports it and shows the lists, the report and the snags. */
-var VER='v0.4f', offlineReady=false;
+var VER='v0.4g', offlineReady=false;
 var KEY='crescent-check-v2', S=null, openK=null, shotFor=null, lastScan={code:'',t:0}, stream=null, scanning=false, flashMsg=null;
 var $=function(q){return document.querySelector(q);};
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});};
@@ -257,6 +257,12 @@ $('#shot').onchange=function(e){ var f=e.target.files[0]; e.target.value=''; var
     var ph=smallPhoto(img); if(w.t==='code'&&S.arr[w.c]) S.arr[w.c].photo=ph; if(w.t==='hand') (S.hand[w.k]=S.hand[w.k]||{}).photo=ph;
     if(!save()) flash({k:'warn',t:'The phone memory for this page is full – the photo may be lost if the page closes. Finish and send soon.'}); else render(); }).catch(function(){ flash({k:'warn',t:'Could not read the photo.'}); }); };
 $('#scanClose').onclick=closeScanner;
+/* open a check file straight from a link: ...?job=test/1611F-stage3.txt (same site only) */
+function loadJobText(t){ var j=null; try{ j=JSON.parse(t); }catch(x){}
+  if(!validJob(j)){ flash({k:'bad',t:'This is not a check file from the Project Manager (Delivery tab › Check file (phone)).'}); return; }
+  S=newSession(j); openK=null; save(); flashMsg={k:'ok',t:j.job+' '+j.stage.name+': '+(S.mode==='load'?'LOADING check':'ARRIVAL check')+' started.'}; render(); }
+try{ var qp=new URLSearchParams(location.search).get('job'); if(qp&&/^[A-Za-z0-9_\-\/.]+$/.test(qp)&&qp.indexOf('..')<0){
+  fetch(qp,{cache:'no-cache'}).then(function(r){ if(!r.ok) throw 0; return r.text(); }).then(function(t){ history.replaceState(null,'',location.pathname); loadJobText(t); }).catch(function(){ flash({k:'bad',t:'Could not open the file from the link ('+qp+').'}); }); } }catch(e){}
 try{ if('serviceWorker' in navigator&&navigator.serviceWorker.controller){ var rl=false; navigator.serviceWorker.addEventListener('controllerchange',function(){ if(rl||scanning) return; rl=true; location.reload(); }); } }catch(e){}
 try{ if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost')){ navigator.serviceWorker.register('sw.js').then(function(){ return navigator.serviceWorker.ready; }).then(function(){ offlineReady=true; if(!S) render(); }).catch(function(){}); } }catch(e){}
 render();

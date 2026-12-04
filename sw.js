@@ -1,5 +1,5 @@
 /* Crescent Load & Delivery Check - keeps the app on the phone so it opens with no signal */
-var CACHE='crescent-check-v0.4f';
+var CACHE='crescent-check-v0.4g';
 var OWN=['./','./index.html','./jsQR.js','./manifest.webmanifest','./icon-180.png','./icon-512.png'];
 self.addEventListener('install',function(e){
   e.waitUntil(caches.open(CACHE).then(function(c){
